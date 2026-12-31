@@ -513,7 +513,7 @@
   var APP = 'meal';
   var SESSION_KEY = 'appSession.'+APP;
   var AUTH = SB+'/functions/v1/app-auth';
-  var APP_VER = '20261216-1430';
+  var APP_VER = '20261231-1645';
   var BUILTIN = JSON.parse(document.getElementById('builtinFoods').textContent);
   var SLOTS = ['早','午','下午','晚','宵'];
   var DEFAULT_TYPES = ['跑步機','負重','Sixpad 腹帶','伸展','其他'];
@@ -1223,8 +1223,7 @@
   function weekDeficit(date){ // 本週（一至日）到 date 為止有記錄日嘅平均
     var p=date.split('-'); var d0=new Date(+p[0],+p[1]-1,+p[2]); var dow=(d0.getDay()+6)%7; var mon=shiftDate(date,-dow);
     var d=mon, sum=0, sumHi=0, n=0; while(d<=date){ var b=diaryBalance(d); if(b.include&&b.balance){ sum+=b.balance.lower; sumHi+=b.balance.upper; n++; } d=shiftDate(d,1); }
-    var wk=0, d2=mon; for(var i=0;i<7;i++){ wk+=dayDeficitTarget(d2); d2=shiftDate(d2,1); }
-    return {sum:sum, sumHi:sumHi, days:n, avg:n?sum/n:0, avgHi:n?sumHi/n:0, left:7-((dow)+1), weekTarget:wk};
+    return {sum:sum, sumHi:sumHi, days:n, avg:n?sum/n:0, avgHi:n?sumHi/n:0, left:7-((dow)+1), weekTarget:WEEK_DEFICIT_TARGET};
   }
   function monthDeficit(date){ // 由月初到 date（含）有記錄嘅日子累計赤字
     var ym=date.slice(0,7), d=ym+'-01', sum=0, sumHi=0, n=0;
@@ -1247,7 +1246,38 @@
     });
   }
   function diaryBalance(date){
-    return balanceOf(date, totals(dayItems(date)).kcal, dayItems(date).length>0);
+    var b=balanceOf(date, totals(dayItems(date)).kcal, dayItems(date).length>0);
+    if(!b.usesAssumption && date<=today()){
+      var miss=[]; ['午','晚'].forEach(function(sl){ var m=getMeal(date,sl,false); if(!m||!m.items.length) miss.push(sl+'餐'); });
+      if(miss.length){ b.incomplete=true; b.missing=miss; b.include=false; }
+    }
+    return b;
+  }
+  var WEEK_DEFICIT_TARGET=3150; // 星期平均每日約450 x 7，全app統一
+  function latestWeight(){ var ks=Object.keys(state.weights||{}).filter(function(d){return +state.weights[d]>0;}).sort(); return ks.length?{date:ks[ks.length-1],kg:+state.weights[ks[ks.length-1]]}:null; }
+  var MONTHLY_PLAN=[
+    {date:'2026-12-31',kg:74.3,bf:'31.7%',fat:23.6,trunk:11.6,visc:'9',whr:'0.84',note:'起點'},
+    {date:'2027-01-31',kg:72.4,bf:'約30%',fat:21.7,trunk:10.9,visc:'8–9',whr:'0.83',note:'檢查點',cp:1},
+    {date:'2027-02-28',kg:70.6,bf:'約28%',fat:19.9,trunk:10.2,visc:'8',whr:'0.82',note:'肚明顯細咗'},
+    {date:'2027-03-31',kg:68.8,bf:'約26%',fat:18.1,trunk:9.5,visc:'7–8',whr:'0.82',note:'檢查點',cp:1},
+    {date:'2027-04-30',kg:67.1,bf:'約24–25%',fat:16.4,trunk:8.8,visc:'7',whr:'0.81',note:'企喺度肚平好多'},
+    {date:'2027-05-31',kg:65.5,bf:'約22–23%',fat:14.8,trunk:8.1,visc:'6–7',whr:'0.80',note:'檢查點',cp:1},
+    {date:'2027-06-30',kg:63.9,bf:'約21%',fat:13.2,trunk:7.4,visc:'6',whr:'0.80',note:'上腹線條隱約'},
+    {date:'2027-07-31',kg:62.4,bf:'約19%',fat:11.7,trunk:6.7,visc:'5–6',whr:'0.79',note:'上腹清楚'},
+    {date:'2027-08-31',kg:60.9,bf:'約17%',fat:10.2,trunk:6.0,visc:'5',whr:'0.78–0.79',note:'接近完整六舊'},
+    {date:'2027-09-30',kg:59.6,bf:'約15%',fat:8.9,trunk:5.4,visc:'4–5',whr:'0.78',note:'完整六舊最可能'}
+  ];
+  function monthlyPlanCard(){
+    var lw=latestWeight(), t=today();
+    var next=null; for(var i=0;i<MONTHLY_PLAN.length;i++){ if(MONTHLY_PLAN[i].date>t){ next=MONTHLY_PLAN[i]; break; } }
+    var h='<div class="card"><h2>逐月達標表<span>2026-12-31 起點 · 推演唔係保證</span></h2>';
+    if(lw&&next) h+='<div class="hint" style="margin:-2px 0 6px">最新量度 '+lw.date.slice(5).replace('-','/')+' '+r1(lw.kg)+' kg，距下一站 '+next.date.slice(5).replace('-','/')+' 約 '+r1(next.kg)+' kg 差 '+r1(Math.max(0,lw.kg-next.kg))+' kg。假設去脂守住、星期平均每日赤字約450–500 kcal。</div>';
+    h+='<div class="r90rows">'+MONTHLY_PLAN.map(function(r){
+      var past=r.date<=t, actual=(state.weights||{})[r.date];
+      return '<div class="r90r"><i class="'+(r.cp?'mid':(past?'ok':''))+'"></i><span class="k">'+r.date.slice(0,4)+'/'+r.date.slice(5).replace('-','/')+(r.cp?' ★':'')+'</span><span><b>約 '+r1(r.kg)+' kg</b> · 體脂 '+r.bf+' · 脂肪約 '+r1(r.fat)+'kg · 軀幹約 '+r1(r.trunk)+'kg · 內臟 '+r.visc+' 級 · 腰臀 '+r.whr+'<br><small style="color:var(--muted)">'+esc(r.note)+(actual?' · 實際 '+r1(+actual)+' kg（差 '+r1(+actual-r.kg)+'）':'')+'</small></span></div>';
+    }).join('')+'</div>';
+    h+='<div class="hint" style="margin-top:6px">★＝檢查點（1、3、5月底）。呢張係跟足計劃嘅推演，唔係保證；邊個月甩超過1kg就提早調整，唔好補償式節食。</div></div>';
+    return h;
   }
   function dayItems(date){ var a=[]; mealsOn(date).forEach(function(m){ a=a.concat(m.items||[]); }); return a; }
   function getMeal(date, slot, create){
@@ -1524,6 +1554,7 @@
     return h;
   }
   function renderToday(){
+    var _lw=latestWeight(); if(_lw) state.settings.weightKg=_lw.kg;
     var t=totals(dayItems(curDate)), s=state.settings, h='';
     var oU=useOura(curDate), oDay=ouraDay(curDate);
     var burn=dayBurn(curDate), net=t.kcal-burn, steps=daySteps(curDate), showSteps=steps||(oDay&&oDay.steps>0?+oDay.steps:0), tmSteps=treadmillSteps(curDate), wSteps=walkSteps(curDate), stepK=stepsKcal(wSteps), tdee=+s.tdee||2300, energy=diaryBalance(curDate), modeB=(s.deficitMode==='bmr'&&+s.bmr>0);
@@ -1621,18 +1652,19 @@
     h+='<div class="r"><span class="op">−</span><span class="lb">食物攝取<small>'+SLOTS.reduce(function(a,sl){var m=getMeal(curDate,sl,false);return a+(m?m.items.length:0);},0)+' 項</small></span><span class="nm num">'+r0(t.kcal).toLocaleString()+'</span></div>';
     {
       var deficit=energy.point||0;
-      h+='<div class="r tot'+(deficit<0?' over':'')+'"><span class="op">＝</span><span class="lb">'+(energy.balance?esc(energy.balance.text):'未有記錄')+'<small>'+(energy.include?((rest?'休息日':'運動日')+'目標 '+dtg+(deficit>=dtg?' ✓ 達標':' · 差 '+r0(dtg-deficit))):'冇餐單就唔計')+'</small></span><span class="nm num">'+(energy.include?r0(Math.abs(deficit)).toLocaleString():'—')+'</span></div>';
+      if(energy.incomplete) h+='<div class="r tot"><span class="op">＝</span><span class="lb">未記齊<small>差'+energy.missing.join('、')+'，記齊先計赤字，唔顯示假達標</small></span><span class="nm num">未記齊</span></div>';
+      else h+='<div class="r tot'+(deficit<0?' over':'')+'"><span class="op">＝</span><span class="lb">'+(energy.balance?esc(energy.balance.text):'未有記錄')+'<small>'+(energy.include?((rest?'休息日':'運動日')+'目標 '+dtg+(deficit>=dtg?' ✓ 達標':' · 差 '+r0(dtg-deficit))):'冇餐單就唔計')+'</small></span><span class="nm num">'+(energy.include?r0(Math.abs(deficit)).toLocaleString():'—')+'</span></div>';
     }
     }
     var wd=weekDeficit(curDate), wtxt=spanText(wd.sum, wd.sumHi);
-    h+='<div class="r sub"><span class="op"></span><span class="lb">本週累計 '+esc(wtxt)+' · 週目標 '+wd.weekTarget.toLocaleString()+'<small>'+wd.days+' 日計入'+(energy.usesAssumption&&!energy.include?' · 呢日未到，未計入':'')+' · 淨攝取 '+r0(net).toLocaleString()+'</small></span><span class="nm num">'+esc(wtxt)+'</span></div>';
+    h+='<div class="r sub"><span class="op"></span><span class="lb">本週累計 '+esc(wtxt)+' · 週目標 '+wd.weekTarget.toLocaleString()+'<small>'+wd.days+' 日記齊計入（未記齊唔計）'+(energy.usesAssumption&&!energy.include?' · 呢日未到，未計入':'')+' · 淨攝取 '+r0(net).toLocaleString()+'</small></span><span class="nm num">'+esc(wtxt)+'</span></div>';
     var md=monthDeficit(curDate), mt=+s.monthTarget||16000;
     var p2=curDate.split('-'), dim=new Date(+p2[0],+p2[1],0).getDate(), left=dim-(+p2[2]);
     var gLeft=0, rLeft=0, dd=shiftDate(curDate,1);
     for(var i=0;i<left;i++){ if(isRestDay(dd)) rLeft++; else gLeft++; dd=shiftDate(dd,1); }
     var short=mt-md.sum, unit=(gLeft*2+rLeft)>0?short/(gLeft*2+rLeft):0, hit=md.sum>=mt;
     var mtxt=spanText(md.sum, md.sumHi);
-    h+='<div class="r sub"><span class="op"></span><span class="lb">'+md.month+' 月累計 '+esc(mtxt)+' / 月目標 '+mt.toLocaleString()+'<small>'+(md.sumHi>=mt&&md.sum>=mt?'下限同上限都過咗月目標':(md.sumHi<mt?'仲未到月目標':'範圍橫跨月目標'))+' · '+md.days+' 日計入</small></span><span class="nm num">'+esc(mtxt)+'</span></div>';
+    h+='<div class="r sub"><span class="op"></span><span class="lb">'+md.month+' 月累計 '+esc(mtxt)+' / 月目標 '+mt.toLocaleString()+'<small>'+(md.sumHi>=mt&&md.sum>=mt?'下限同上限都過咗月目標':(md.sumHi<mt?'仲未到月目標':'範圍橫跨月目標'))+' · '+md.days+' 日記齊計入（未記齊唔計）</small></span><span class="nm num">'+esc(mtxt)+'</span></div>';
     h+='</div>';
     h+=sodiumLine(curDate);
     h+='</div>';
@@ -1719,7 +1751,7 @@
     var mn=Math.min.apply(null,vals), mx=Math.max.apply(null,vals);
     var far = goalHi < mn-(mx-mn||1)*0.25;
     h+='<div class="hint" style="margin:-2px 0 2px">黑線＝體重逐次量度　·　Y 軸自動貼住你嘅真實範圍（'+r1(mn)+'–'+r1(mx)+' kg），所以細變化都睇得到'+(far?'。目標 '+(goalHi-1)+'–'+goalHi+' kg 仲喺圖下面，跌近先入圖':'')+'</div>';
-    h+=tlPlot(ds, vals, {goalLo:goalHi-1, goalHi:goalHi, goalLabel:'目標 '+(goalHi-1)+'–'+goalHi+' kg'});
+    h+=tlPlot(ds, vals, {goalLo:goalHi-1, goalHi:goalHi, goalLabel:'目標約 60.9 kg（8月底）'});
     h+=tlStat(ds, vals, 'kg');
     return h+'</div>';
   }
@@ -1784,7 +1816,8 @@
     return h;
   }
   // ---------- 達標預測 ----------
-  function forecastCard(){
+  function forecastCard(){ return monthlyPlanCard(); }
+  function forecastCardOld(){
     var s=state.settings, goalHi=+s.goalKg||71, goalLo=goalHi-1, goalDate=s.goalDate||'2026-12-01', t=today();
     var bd=Object.keys(state.bia||{}).filter(function(d){ return state.bia[d]&&state.bia[d].fat!=null&&state.weights[d]; }).sort();
     if(!bd.length) return '';
@@ -1814,13 +1847,13 @@
     days.forEach(function(d){ var o=D[d]; if(o&&o.totalSleepMin){ sleepC+=o.totalSleepMin/cyc; sleepN++; } if(o&&o.steps){ steps+=o.steps; stN++; }
       var tt=totals(dayItems(d)); if(tt.kcal>0){ logged++; if(tt.protein>=(+s.proteinTarget||150)) pHit++; if(tt.fat>(+s.fatTarget||50)) fOver++; }
       var eb=diaryBalance(d); if(eb.include&&eb.balance){ defLo+=eb.balance.lower; defHi+=eb.balance.upper; defN++; } });
-    var wTarget=0; for(var j=0;j<days.length;j++) wTarget+=dayDeficitTarget(days[j]);
+    var wTarget=WEEK_DEFICIT_TARGET;
     var waistW=days.filter(function(d){ return state.waist&&state.waist[d]; }), biaW=days.filter(function(d){ return state.bia&&state.bia[d]&&state.bia[d].fat!=null; });
     var h='<div class="card"><h2>週報 '+mon.slice(5).replace('-','/')+'–'+shiftDate(mon,6).slice(5).replace('-','/')+'<span>'+(days.length<7?'本週至今 '+days.length+' 日':'成週')+'</span></h2>';
     var sleepGoal=5*sleepN;
     var rows=[
       ['睡眠週期', r1(sleepC)+' / '+sleepGoal+'（'+sleepN+' 晚·每晚 5）', sleepC>=sleepGoal?'ok':(sleepC>=sleepGoal*0.8?'mid':'bad')],
-      ['赤字累計', spanText(defLo, defHi)+' / '+r0(wTarget).toLocaleString()+' kcal（'+defN+' 日計入）', defLo>=wTarget?'ok':(defHi>=wTarget?'mid':'bad')],
+      ['赤字累計', spanText(defLo, defHi)+' / '+r0(wTarget).toLocaleString()+' kcal 週目標（'+defN+' 日記齊計入，未記齊唔計）', defLo>=wTarget?'ok':'mid'],
       ['蛋白達標', pHit+' / '+logged+' 日', (logged&&pHit>=logged*0.8)?'ok':(pHit>=logged*0.5?'mid':'bad')],
       ['脂肪超標', fOver+' / '+logged+' 日', fOver<=1?'ok':(fOver<=3?'mid':'bad')],
       ['平均步數', stN?r0(steps/stN).toLocaleString():'—', (stN&&steps/stN>=9000)?'ok':'mid'],
@@ -1859,31 +1892,31 @@
   function vFmt(v){ v=+v; return v%1?Math.floor(v)+'–'+Math.ceil(v):String(v); }
   function bar(pct, cls){ var p=Math.max(0,Math.min(100,pct)); return '<div class="jbar"><i class="'+(cls||'')+'" style="width:'+p.toFixed(0)+'%"></i></div>'; }
   function journeyProgress(){
-    var s=state.settings, J=s.journey||{}, goalHi=+s.goalKg||71, goalMid=goalHi-0.5;
+    var s=state.settings, J=s.journey||{}, goalHi=60.9, goalMid=60.9;
     var wks=Object.keys(state.weights||{}).sort(), aks=Object.keys(state.waist||{}).sort();
     var wNow=wks.length?+state.weights[wks[wks.length-1]]:null, wDate=wks.length?wks[wks.length-1]:null;
     var aNow=aks.length?+state.waist[aks[aks.length-1]]:null, aDate=aks.length?aks[aks.length-1]:null;
     var bks=Object.keys(state.bia||{}).filter(function(d){ return state.bia[d]&&state.bia[d].visceral!=null; }).sort();
     var vNow=bks.length?+state.bia[bks[bks.length-1]].visceral:null;
     var rows=[];
-    if(wNow!=null){ var wTot=(+J.startWeight)-goalMid, wDone=(+J.startWeight)-wNow; rows.push({k:'體重', s:r1(J.startWeight)+' kg', n:r1(wNow)+' kg', e:(goalHi-1)+'–'+goalHi, pct:wDone/wTot*100, note:'減咗 '+r1(wDone)+' kg，仲有 '+r1(Math.max(0,wNow-goalMid))+' kg', date:wDate}); }
+    if(wNow!=null){ var wTot=(+J.startWeight)-goalMid, wDone=(+J.startWeight)-wNow; rows.push({k:'體重', s:r1(J.startWeight)+' kg', n:r1(wNow)+' kg', e:'約 '+goalHi+'（8月底）', pct:wDone/wTot*100, note:'減咗 '+r1(wDone)+' kg，仲有 '+r1(Math.max(0,wNow-goalMid))+' kg', date:wDate}); }
     if(aNow!=null){ var aTot=(+J.startWaist)-(+J.targetWaist), aDone=(+J.startWaist)-aNow; rows.push({k:'腰圍', s:J.startWaist+' cm', n:aNow+' cm', e:'≤ '+J.targetWaist, pct:aDone/aTot*100, note:'減咗 '+r1(aDone)+' cm，仲有 '+r1(Math.max(0,aNow-J.targetWaist))+' cm · 平肚 checkpoint 88'+(aNow<=88?' ✓':'')+' · 合理結果 85–87', date:aDate}); }
     if(vNow!=null){ var vTot=(+J.startVisceral)-(+J.visceralTarget), vDone=(+J.startVisceral)-vNow; rows.push({k:'內臟脂肪', s:vFmt(J.startVisceral)+' 級', n:vNow+' 級', e:'≤ '+J.visceralTarget, pct:vDone/vTot*100, note:vNow<=J.visceralTarget?'已到目標，守住':'仲有 '+(vNow-J.visceralTarget)+' 級', date:bks[bks.length-1]}); }
     return rows;
   }
   function journeyCard(){
     var s=state.settings, J=s.journey||{}, rows=journeyProgress(), t=today();
-    var days=dnum(t)-dnum(J.startDate||'2026-01-12'), left=Math.max(0,dnum(s.goalDate||'2026-12-01')-dnum(t));
+    var days=dnum(t)-dnum(J.startDate||'2026-01-12'), left=Math.max(0,dnum('2027-09-30')-dnum(t));
     var h='<div class="card"><h2>你嘅旅程<span>'+(J.startDate||'').slice(5).replace('-','/')+' 出發 · 第 '+days+' 日 · 仲有 '+left+' 日</span></h2>';
     rows.forEach(function(r){ var done=r.pct>=100; h+='<div class="jrow"><div class="jt"><b>'+r.k+'</b><span>'+r.s+' → <em>'+r.n+'</em> → '+r.e+'</span><small>'+esc(r.note)+(r.date?' · '+r.date.slice(5).replace('-','/')+' 量':'')+'</small></div><div class="jp"><b>'+(done?'✓':r0(r.pct)+'%')+'</b>'+bar(r.pct, done?'ok':'')+'</div></div>'; });
     var avgPct=rows.length?rows.reduce(function(a,r){return a+Math.min(100,r.pct);},0)/rows.length:0;
     h+='<div class="jsum">成條路已行 <b>'+r0(avgPct)+'%</b>。剩低嘅係你用 '+Math.round(days/30)+' 個月證明咗自己做得到嘅嘢嘅一部分。</div>';
     // 下一個里程碑
-    var wks=Object.keys(state.weights||{}).sort(); if(wks.length){ var wNow=+state.weights[wks[wks.length-1]], minW=Math.min.apply(null,wks.map(function(d){return +state.weights[d];})); var next=Math.floor(wNow*2)/2; if(next>=wNow) next-=0.5; h+='<div class="hint" style="margin-top:8px">下一個里程碑：BIA 見到 <b>'+r1(next)+' kg</b>'+(next<minW?'（基準磅有紀錄以來最低）':'')+'。之後每 0.5 kg 一格，去到 '+((+s.goalKg||71)-0.5)+'。</div>'; }
+    var wks=Object.keys(state.weights||{}).sort(); if(wks.length){ var wNow=+state.weights[wks[wks.length-1]], minW=Math.min.apply(null,wks.map(function(d){return +state.weights[d];})); var next=Math.floor(wNow*2)/2; if(next>=wNow) next-=0.5; h+='<div class="hint" style="margin-top:8px">下一個里程碑：BIA 見到 <b>'+r1(next)+' kg</b>'+(next<minW?'（基準磅有紀錄以來最低）':'')+'。之後每 0.5 kg 一格，去到 60.9（2027年8月底）／59.6（9月底）。</div>'; }
     return h+'</div>';
   }
   function futureCard(){
-    var s=state.settings, goalHi=+s.goalKg||71, goalDate=s.goalDate||'2026-12-01', t=today();
+    var s=state.settings, goalHi=60.9, goalDate='2027-08-31', t=today();
     var ds=tlKeys(Object.assign({}, state.weights)); wtRange='all'; ds=Object.keys(state.weights||{}).filter(function(d){ return +state.weights[d]>0; }).sort();
     if(ds.length<2) return '';
     var vals=ds.map(function(d){ return +state.weights[d]; });
@@ -1894,7 +1927,7 @@
       if(n>=1&&left>0){ proj={ds:[t,goalDate], vals:[predNow,predGoal]}; note='虛線只係賬面中線，方便畫圖，唔係量度。實際範圍係 '+spanText(avgLo, avgHi)+'。由最近 BIA（'+a.slice(5).replace('-','/')+'）起計 '+n+' 日，推到 '+goalDate.slice(5).replace('-','/')+' 約 '+r1(aW-hi/7700-avgHi*left/7700)+'–'+r1(aW-lo/7700-avgLo*left/7700)+' kg。'; } }
     var h='<div class="card"><h2>未來線<span>去到 '+goalDate.slice(5).replace('-','/')+'</span></h2>';
     h+='<div class="hint" style="margin:-2px 0 2px">黑線＝實磅　·　橙虛線＝照而家步伐　·　黃帶＝目標 '+(goalHi-1)+'–'+goalHi+' kg</div>';
-    h+=tlPlot(ds, vals, {goalLo:goalHi-1, goalHi:goalHi, goalLabel:'目標 '+(goalHi-1)+'–'+goalHi+' kg', xMax:goalDate, proj:proj});
+    h+=tlPlot(ds, vals, {goalLo:goalHi-1, goalHi:goalHi, goalLabel:'目標約 60.9 kg（8月底）', xMax:goalDate, proj:proj});
     if(note) h+='<div class="hint" style="margin-top:6px">'+note+'</div>';
     return h+'</div>';
   }
@@ -1919,7 +1952,8 @@
     h+='<div class="hint" style="margin-top:6px">體重會上落，呢啲唔會走。減脂停滯嗰啲星期，返嚟睇呢張卡。</div></div>';
     return h;
   }
-  function kpiCard(){
+  function kpiCard(){ return monthlyPlanCard(); }
+  function kpiCardOld(){
     var s=state.settings, J=s.journey||{}, goalHi=+s.goalKg||71, gd=(s.goalDate||'2026-12-01').slice(5).replace('-','/');
     var rows=[['體重',(goalHi-1)+'–'+goalHi+' kg'],['腰圍','目標 ≤ '+(J.targetWaist||85)+' cm（85–87 仍屬合理）'],['平肚 checkpoint','≤ 88 cm（途中，唔係終點）'],['內臟脂肪','≤ 9 級，最好 8'],['蛋白','每日 ≥ '+(s.proteinTarget||150)+' g（保肌）'],['真實赤字','日均 400–550 kcal，唔追 700+'],['肌肉','大致保持'],['外觀','朝早空腹自然平肚 · 貼身衫唔明顯凸']];
     var h='<div class="card"><h2>'+gd+' 第一階段 KPI<span>16–17% 體脂／腹肌係第二階段，唔入呢度</span></h2>';
@@ -1927,7 +1961,7 @@
     h+='<div class="hint" style="margin-top:6px">驗證日：09/26 BIA＋體重 · 9 月底腰圍 · 10 月中 體重＋腰圍＋BIA＋相片一齊對。例如 72.5 kg＋87.5 cm ＝ 85 條路線成立；72.5 kg＋89 cm ＝ 後期 kg→cm 轉換慢咗，要重新校準。</div></div>';
     return h;
   }
-  function renderJourney(){ return journeyCard()+kpiCard()+futureCard()+dividendCard(); }
+  function renderJourney(){ return journeyCard()+monthlyPlanCard()+futureCard()+dividendCard(); }
   var trendOffset=0;
   function firstDataDate(){ var d=today(); state.meals.forEach(function(m){ if(m.items&&m.items.length&&m.date<d) d=m.date; }); return d; }
   function trendNav(days){
@@ -2001,8 +2035,8 @@
     h+=forecastCard();
     h+=weekReportCard();
     h+=trendNav(days);
-    h+='<div class="card tpan"><h2>卡路里赤字<span>14 日</span></h2><div class="hint" style="margin:-4px 0 4px">預設已攝取嗰段用改版前嘅'+(modeB?'計法 B（BMR＋消化熱＋活動）':'計法 A（設定 TDEE＋活動）')+'，只把攝取換成 2,100 或 2,400。Oura 全日總消耗唔入呢條數。未來日子未畫。其他日子減實際記錄。</div>'+chart(deficit,'df',0,'',true,{span:spans})+
-      '<div class="stat"><div><b>'+(defAvg>=0?'−':'+')+Math.abs(defAvg).toLocaleString()+'</b><span>日均</span></div><div><b>'+(defSum>=0?'−':'+')+Math.abs(defSum).toLocaleString()+'</b><span>14 日累計</span></div><div><b>'+(s.weightKg||'—')+'</b><span>體重 kg</span></div></div></div>';
+    h+='<div class="card tpan"><h2>卡路里赤字<span>14 日</span></h2><div class="hint" style="margin:-4px 0 4px">預設已攝取嗰段用改版前嘅'+(modeB?'計法 B（BMR＋消化熱＋活動）':'計法 A（設定 TDEE＋活動）')+'，只把攝取換成 2,100 或 2,400。Oura 全日總消耗唔入呢條數。未來日子未畫。其他日子減實際記錄；午餐或晚餐未記嘅日唔計入赤字（未記齊）。</div>'+chart(deficit,'df',0,'',true,{span:spans})+
+      '<div class="stat"><div><b>'+(defAvg>=0?'−':'+')+Math.abs(defAvg).toLocaleString()+'</b><span>日均</span></div><div><b>'+(defSum>=0?'−':'+')+Math.abs(defSum).toLocaleString()+'</b><span>14 日累計</span></div><div><b>'+(latestWeight()?r1(latestWeight().kg):(s.weightKg||'—'))+'</b><span>體重 kg（最新量度）</span></div></div></div>';
     h+='<div class="card tpan"><h2>行路步數<span>14 日</span></h2>'+chart(steps.map(function(v){return v>0?v:null;}),'st',0,'',false)+
       '<div class="stat"><div><b>'+(stDays?r0(stTot/stDays).toLocaleString():0)+'</b><span>有記錄日均</span></div><div><b>'+stDays+'</b><span>有記錄日數</span></div><div><b>'+r0(stepsKcal(stDays?stTot/stDays:0))+'</b><span>日均步行 kcal（估）</span></div></div></div>';
     h+='<div class="card tpan"><h2>實際記錄（唔扣運動）<span>14 日</span></h2><div class="hint" style="margin:-4px 0 4px">每點係真實餐單。目標線係原本攝取目標（'+esc(MealLogic.rangeCaption(dayTargets))+'），唔係預設已攝取。預設只影響赤字。</div>'+chart(kc.map(function(x){return x.kcal>0?x.kcal:null;}),'kc',0,'',false,{targets:dayTargets})+
@@ -2054,7 +2088,7 @@
       h+='<div class="stat"><div><b'+(hit?' style="color:var(--ok,#6E7A4F)"':'')+'>'+esc(spanText(cur, curHi))+'</b><span>已累積</span></div>'+
          '<div><b>'+(hit?'✓ 達標':r0(short).toLocaleString())+'</b><span>'+(hit?'超咗 '+r0(cur-goal).toLocaleString():'仲爭')+'</span></div>'+
          '<div><b>'+(hit?'—':(left>0? r0(short/left).toLocaleString() : '—'))+'</b><span>'+(left>0?'餘下 '+left+' 日每日要':'月尾')+'</span></div></div>';
-      h+='<div class="hint" style="margin-top:6px">本月計入 '+logged+' 日。未完結、未來、資料不足或者冇餐單的日子唔當已完成赤字，條線會平，唔代表赤字係 0。</div>';
+      h+='<div class="hint" style="margin-top:6px">本月計入 '+logged+' 日記齊（未記齊唔計）。未完結、未來、資料不足或者冇餐單的日子唔當已完成赤字，條線會平，唔代表赤字係 0。</div>';
       h+='</div>';
     })();
     h+=weightCard();
@@ -2789,18 +2823,18 @@
     h+='<label>每月赤字目標 kcal</label><input id="s_mt" type="number" inputmode="numeric" value="'+(s.monthTarget||16000)+'"><div class="hint">16,000 ≈ 2.0 kg 脂肪（÷7,700）。下面兩個日型目標由佢倒推。</div>';
     h+='<div class="g3"><div><label>運動日赤字目標</label><input id="s_dtg" type="number" inputmode="numeric" value="'+(s.deficitTargetGym||600)+'"></div><div><label>休息日赤字目標</label><input id="s_dtr" type="number" inputmode="numeric" value="'+(s.deficitTargetRest||300)+'"></div><div><label>休息日可攝取 kcal</label><input id="s_rk" type="number" inputmode="numeric" value="'+(s.restKcal||'')+'" placeholder="例 1800"></div></div>';
     h+='<label>休息日（星期幾，逗號分隔：0＝日，1＝一…6＝六）</label><input id="s_rd" value="'+esc(s.restDays||'')+'" placeholder="例 3,0"><div class="hint">休息日用休息日目標，其他日用每日目標。預設已攝取唔會改呢兩個目標。</div>';
-    h+='<div class="g2"><div><label>每日可攝取 kcal 目標</label><input id="s_k" type="number" inputmode="numeric" value="'+(s.dailyKcal||'')+'"></div><div><label>體重 kg</label><input id="s_w" type="number" inputmode="decimal" step="0.1" value="'+(s.weightKg||'')+'"></div></div>';
+    h+='<div class="g2"><div><label>每日可攝取 kcal 目標</label><input id="s_k" type="number" inputmode="numeric" value="'+(s.dailyKcal||'')+'"></div><div><label>體重 kg（跟最新量度）</label><input id="s_w" type="number" inputmode="decimal" step="0.1" value="'+(latestWeight()?latestWeight().kg:(s.weightKg||''))+'"></div></div>';
     var isB=(s.deficitMode==='bmr');
     h+='<div hidden><input id="s_stride" type="number" value="'+(s.strideM||0.8)+'"></div>';
     h+='<label>活動消耗來源</label><div class="chips" id="asrc"><button data-act="asrc" data-m="oura" class="'+(s.activitySource!=='estimate'?'on':'')+'">Oura 量（建議）</button><button data-act="asrc" data-m="estimate" class="'+(s.activitySource==='estimate'?'on':'')+'">App 自己估（步數＋MET）</button></div><div class="hint">Oura 嘅活動卡已包步行、跑步機、負重同日常郁動；用 Oura 時運動記錄嘅卡數只做記錄，唔另加。Oura 冇數嗰日自動用估算。</div>';
     h+='<label>赤字計法</label><div class="chips" id="dmode"><button data-act="dmode" data-m="tdee" class="'+(isB?'':'on')+'">A · 固定 TDEE</button><button data-act="dmode" data-m="bmr" class="'+(isB?'on':'')+'">B · BMR 拆件（Eva 建議）</button></div>';
     h+='<div id="modeA" '+(isB?'hidden':'')+'><label>TDEE（每日總消耗）kcal — 只有 A 法用</label><input id="s_tdee" type="number" inputmode="numeric" value="'+(s.tdee||2200)+'"><div class="hint">A 法：赤字＝TDEE ＋ 運動 ＋ 步行 − 食物。TDEE 已包日常活動，加運動會有重複計。</div></div>';
-    h+='<div id="modeB" '+(isB?'':'hidden')+'><div class="g2"><div><label>BMR 基礎代謝 kcal</label><input id="s_bmr" type="number" inputmode="numeric" value="'+(s.bmr||'')+'" placeholder="例 1580"></div><div><label>日常活動加成 %</label><input id="s_neat" type="number" inputmode="numeric" value="'+(s.neatPct!=null?s.neatPct:10)+'"></div></div>';
-    h+='<div class="hint">B 法：赤字＝BMR ＋ BMR×日常活動% ＋ 食物×10% 消化熱 ＋ 步行 ＋ 運動 − 食物。呢頁嘅數 Eva 已幫你 set 好（BMR 1,580·10%），三星期後對磅先再調，平時唔使掂。</div></div>';
+    h+='<div id="modeB" '+(isB?'':'hidden')+'><div class="g2"><div><label>BMR 基礎代謝 kcal</label><input id="s_bmr" type="number" inputmode="numeric" value="'+(s.bmr||'')+'" placeholder="例 1500"></div><div><label>日常活動加成 %</label><input id="s_neat" type="number" inputmode="numeric" value="'+(s.neatPct!=null?s.neatPct:10)+'"></div></div>';
+    h+='<div class="hint">B 法：赤字＝BMR ＋ BMR×日常活動% ＋ 食物×10% 消化熱 ＋ 步行 ＋ 運動 − 食物。BMR 全 app 用同一個設定值（而家 '+(s.bmr?Number(s.bmr).toLocaleString():'未填')+'），顯示同赤字計算一致；三星期後對磅先再調，平時唔使掂。</div></div>';
     h+='<div class="g2"><div><label>蛋白質 g（至少）</label><input id="s_p" type="number" inputmode="numeric" value="'+(s.proteinTarget||'')+'"></div><div><label>纖維 g（至少）</label><input id="s_fb" type="number" inputmode="numeric" value="'+(s.fiberTarget||'')+'"></div></div>';
     h+='<div class="g2"><div><label>碳水 g（上限）</label><input id="s_c" type="number" inputmode="numeric" value="'+(s.carbTarget||'')+'"></div><div><label>脂肪 g（上限）</label><input id="s_f" type="number" inputmode="numeric" value="'+(s.fatTarget||'')+'"></div></div>';
     h+='<div class="hint">蛋白質、纖維達到就打 ✓；碳水、脂肪顯示剩幾多，超咗變紅。</div>';
-    h+='<div class="g3"><div><label>目標體重上限 kg</label><input id="s_goal" type="number" inputmode="decimal" step="0.1" value="'+(s.goalKg||71)+'"></div><div><label>目標日期</label><input id="s_gdate" type="date" value="'+(s.goalDate||'2026-12-01')+'"></div><div><label>睡眠週期 分鐘</label><input id="s_cyc" type="number" inputmode="numeric" value="'+(s.cycleMin||85)+'"></div></div><div class="hint">預測卡同 R90 卡用。週期 85 係由你 16 晚 REM 間距實測；書本標準係 90。</div>';
+    h+='<div class="g3"><div><label>目標體重上限 kg</label><input id="s_goal" type="number" inputmode="decimal" step="0.1" value="60.9"></div><div><label>目標日期</label><input id="s_gdate" type="date" value="2027-08-31"></div><div><label>睡眠週期 分鐘</label><input id="s_cyc" type="number" inputmode="numeric" value="'+(s.cycleMin||85)+'"></div></div><div class="hint">預測卡同 R90 卡用。週期 85 係由你 16 晚 REM 間距實測；書本標準係 90。</div>';
     var J=s.journey||{};
     h+='<div class="g3"><div><label>腰圍目標 cm</label><input id="s_jw" type="number" inputmode="decimal" step="0.5" value="'+(J.targetWaist||85)+'"></div><div><label>起點體重 kg</label><input id="s_jsw" type="number" inputmode="decimal" step="0.1" value="'+(J.startWeight||80)+'"></div><div><label>起點腰圍 cm</label><input id="s_jsa" type="number" inputmode="decimal" step="0.5" value="'+(J.startWaist||98)+'"></div></div><div class="hint">旅程頁進度條用。腰圍 85 係「目標」唔係「預測」：合理結果 85–87；平肚 checkpoint 88 另計。（1–4 月比率係 1.64 cm/kg，純推係 84，但後期唔會線性，所以唔追。）</div>';
     h+='<label>運動項目（逗號分隔）</label><input id="s_t" value="'+esc(s.workoutTypes.join('，'))+'">';
@@ -2814,7 +2848,7 @@
     var s=state.settings;
     var migrated=MealLogic.migrateKnownTargetSeed(s);
     if(migrated.changed) s=migrated.settings;
-    s.dailyKcal=parseInt($('s_k').value,10)||null; s.proteinTarget=parseInt($('s_p').value,10)||null; s.weightKg=parseFloat($('s_w').value)||null; s.tdee=parseInt($('s_tdee').value,10)||2300; s.strideM=parseFloat($('s_stride').value)||0.8; s.bmr=parseInt($('s_bmr').value,10)||null; s.monthTarget=parseInt($('s_mt').value,10)||16000; s.deficitTargetGym=parseInt($('s_dtg').value,10)||600; s.deficitTargetRest=parseInt($('s_dtr').value,10)||300; s.restKcal=parseInt($('s_rk').value,10)||null; s.restDays=($('s_rd').value||'').replace(/[^0-9,]/g,''); s.neatPct=parseInt($('s_neat').value,10); if(isNaN(s.neatPct)) s.neatPct=10; var dm=document.querySelector('#dmode button.on'); s.deficitMode=dm?dm.getAttribute('data-m'):'tdee'; var am=document.querySelector('#asrc button.on'); s.activitySource=am?am.getAttribute('data-m'):'oura'; if(s.deficitMode==='bmr'&&!s.bmr){ alert('計法 B 要填 BMR'); s.deficitMode='tdee'; } s.carbTarget=parseInt($('s_c').value,10)||null; s.fatTarget=parseInt($('s_f').value,10)||null; s.fiberTarget=parseInt($('s_fb').value,10)||null; s.goalKg=parseFloat($('s_goal').value)||71; s.journey=s.journey||{}; s.journey.targetWaist=parseFloat($('s_jw').value)||85; s.journey.startWeight=parseFloat($('s_jsw').value)||80; s.journey.startWaist=parseFloat($('s_jsa').value)||98; s.goalDate=$('s_gdate').value||'2026-12-01'; s.cycleMin=parseInt($('s_cyc').value,10)||85;
+    s.dailyKcal=parseInt($('s_k').value,10)||null; s.proteinTarget=parseInt($('s_p').value,10)||null; s.weightKg=parseFloat($('s_w').value)||null; s.tdee=parseInt($('s_tdee').value,10)||2300; s.strideM=parseFloat($('s_stride').value)||0.8; s.bmr=parseInt($('s_bmr').value,10)||null; s.monthTarget=parseInt($('s_mt').value,10)||16000; s.deficitTargetGym=parseInt($('s_dtg').value,10)||600; s.deficitTargetRest=parseInt($('s_dtr').value,10)||300; s.restKcal=parseInt($('s_rk').value,10)||null; s.restDays=($('s_rd').value||'').replace(/[^0-9,]/g,''); s.neatPct=parseInt($('s_neat').value,10); if(isNaN(s.neatPct)) s.neatPct=10; var dm=document.querySelector('#dmode button.on'); s.deficitMode=dm?dm.getAttribute('data-m'):'tdee'; var am=document.querySelector('#asrc button.on'); s.activitySource=am?am.getAttribute('data-m'):'oura'; if(s.deficitMode==='bmr'&&!s.bmr){ alert('計法 B 要填 BMR'); s.deficitMode='tdee'; } s.carbTarget=parseInt($('s_c').value,10)||null; s.fatTarget=parseInt($('s_f').value,10)||null; s.fiberTarget=parseInt($('s_fb').value,10)||null; s.goalKg=parseFloat($('s_goal').value)||60.9; s.journey=s.journey||{}; s.journey.targetWaist=parseFloat($('s_jw').value)||85; s.journey.startWeight=parseFloat($('s_jsw').value)||80; s.journey.startWaist=parseFloat($('s_jsa').value)||98; s.goalDate=$('s_gdate').value||'2027-08-31'; s.cycleMin=parseInt($('s_cyc').value,10)||85;
     var t=($('s_t').value||'').split(/[,，、]/).map(function(x){return x.trim();}).filter(Boolean); if(t.length) s.workoutTypes=t;
     markDirty(); closeSheet();
   }
