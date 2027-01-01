@@ -513,7 +513,7 @@
   var APP = 'meal';
   var SESSION_KEY = 'appSession.'+APP;
   var AUTH = SB+'/functions/v1/app-auth';
-  var APP_VER = '20270101-0745';
+  var APP_VER = '20270101-1615';
   var BUILTIN = JSON.parse(document.getElementById('builtinFoods').textContent);
   var SLOTS = ['早','午','下午','晚','宵'];
   var DEFAULT_TYPES = ['跑步機','負重','Sixpad 腹帶','伸展','其他'];
@@ -1465,6 +1465,29 @@
     var parts=setItems(st), t=totals(parts), g=0; parts.forEach(function(x){ g+=x.grams; });
     return { foodId:'set:'+st.id, setId:st.id, name:st.name, grams:r0(g), kcal:r0(t.kcal), protein:r1(t.protein), carb:r1(t.carb), fat:r1(t.fat), fiber:r1(t.fiber), parts:parts };
   }
+  // 每日自動加：蔬菜水（晚餐前·大杯）套餐＋半個奇異果＋蓮子陳皮百合洋甘菊杞子水入晚餐格。
+  // settings.autoDinnerVegKiwi 記低已處理日期：同一日只加一次，用戶刪咗嗰日唔會即刻加返。
+  function ensureDailyDinnerAuto(){
+    if(fixtureMode || !state || !state.settings || !Array.isArray(state.meals) || !Array.isArray(state.sets)) return;
+    var d=today();
+    if(state.settings.autoDinnerVegKiwi===d) return;
+    var m=getMeal(d,'晚',false);
+    var items=m?m.items:[];
+    var hasVeg=items.some(function(it){ return String(it.name||'').indexOf('蔬菜水')>=0 && String(it.name||'').indexOf('大杯')>=0; });
+    var hasKiwi=items.some(function(it){ return String(it.name||'').indexOf('奇異果')>=0; });
+    // 呢杯水可能已手動入咗其他時段（例如下午），全日任何一格有都唔好重複加。
+    var hasDrink=state.meals.some(function(mm2){ return mm2.date===d && (mm2.items||[]).some(function(it){ var n=String(it.name||''); return it.foodId==='auto:lotus-chamomile-water' || (n.indexOf('蓮子')>=0 && n.indexOf('洋甘菊')>=0); }); });
+    var st=null;
+    for(var i=0;i<state.sets.length;i++){ var x=state.sets[i]; if(String(x.name||'').indexOf('蔬菜水')>=0 && String(x.name||'').indexOf('大杯')>=0){ if(x.slot==='晚'){ st=x; break; } if(!st) st=x; } }
+    if(!hasVeg && !st) return; // 套餐未同步到，唔好寫旗，下次 render 再試
+    state.settings.autoDinnerVegKiwi=d;
+    var mm=getMeal(d,'晚',true);
+    if(!hasVeg) mm.items.push(bundleFromSet(st));
+    if(!hasKiwi) mm.items.push({foodId:'auto:kiwi-half', name:'半個奇異果', grams:38, kcal:23, protein:0.5, carb:5.7, fat:0.2, fiber:1.5});
+    if(!hasDrink) mm.items.push({foodId:'auto:lotus-chamomile-water', name:'蓮子陳皮百合洋甘菊杞子水', grams:350, kcal:15, protein:0.5, carb:3, fat:0.1, fiber:0.5});
+    if(!mm.time) mm.time=nowTime();
+    markDirty();
+  }
   function quickFoods(){
     var since=shiftDate(today(),-30), cnt={};
     state.meals.forEach(function(m){ if(m.date>=since) (m.items||[]).forEach(function(i){ (i.parts||[i]).forEach(function(x){ cnt[x.foodId]=(cnt[x.foodId]||0)+1; }); }); });
@@ -1476,6 +1499,7 @@
   // ---------- render ----------
   function render(){
     if(!state) return;
+    ensureDailyDinnerAuto();
     if(document.activeElement&&(document.activeElement.id==='stepsIn'||document.activeElement.id==='stepsYIn')){ var aid=document.activeElement.id, aval=document.activeElement.value; setTimeout(function(){ var el=$(aid); if(el){ el.value=aval; el.focus(); } },0); }
     var nav=$('datenav'); nav.style.display = (tab==='trend'||tab==='journey')?'none':'';
     $('dateLbl').innerHTML=dateLabel(curDate);
@@ -2609,7 +2633,7 @@
   }
   // ---------- 管理套餐 ----------
   // 伺服器 job 靠「時段＋名字關鍵字」自動加套餐：改名／改時段／刪除前要提一提
-  var SET_AUTO=[{slot:'早', kw:'早餐', label:'自動加早餐'},{slot:'午', kw:'細杯', label:'自動加午餐蔬菜水細杯'},{slot:'下午', kw:'大杯', label:'自動加下午蔬菜水大杯'}];
+  var SET_AUTO=[{slot:'早', kw:'早餐', label:'自動加早餐'},{slot:'午', kw:'細杯', label:'自動加午餐蔬菜水細杯'},{slot:'下午', kw:'大杯', label:'自動加下午蔬菜水大杯'},{slot:'晚', kw:'大杯', label:'自動加晚餐蔬菜水大杯＋半個奇異果＋蓮子水'}];
   function setAutoRule(st){ if(!st) return null; for(var i=0;i<SET_AUTO.length;i++){ var r=SET_AUTO[i]; if(st.slot===r.slot && String(st.name||'').indexOf(r.kw)>=0) return r; } return null; }
   var setMgrFrom='add', setDraft=null, setOrig=null, setIsNew=false;
   function openSetList(){
