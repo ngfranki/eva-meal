@@ -513,7 +513,7 @@
   var APP = 'meal';
   var SESSION_KEY = 'appSession.'+APP;
   var AUTH = SB+'/functions/v1/app-auth';
-  var APP_VER = '20270101-1615';
+  var APP_VER = '20270101-1855';
   var BUILTIN = JSON.parse(document.getElementById('builtinFoods').textContent);
   var SLOTS = ['早','午','下午','晚','宵'];
   var DEFAULT_TYPES = ['跑步機','負重','Sixpad 腹帶','伸展','其他'];
@@ -1471,14 +1471,14 @@
     if(fixtureMode || !state || !state.settings || !Array.isArray(state.meals) || !Array.isArray(state.sets)) return;
     var d=today();
     if(state.settings.autoDinnerVegKiwi===d) return;
-    var m=getMeal(d,'晚',false);
-    var items=m?m.items:[];
-    var hasVeg=items.some(function(it){ return String(it.name||'').indexOf('蔬菜水')>=0 && String(it.name||'').indexOf('大杯')>=0; });
-    var hasKiwi=items.some(function(it){ return String(it.name||'').indexOf('奇異果')>=0; });
-    // 呢杯水可能已手動入咗其他時段（例如下午），全日任何一格有都唔好重複加。
-    var hasDrink=state.meals.some(function(mm2){ return mm2.date===d && (mm2.items||[]).some(function(it){ var n=String(it.name||''); return it.foodId==='auto:lotus-chamomile-water' || (n.indexOf('蓮子')>=0 && n.indexOf('洋甘菊')>=0); }); });
     var st=null;
     for(var i=0;i<state.sets.length;i++){ var x=state.sets[i]; if(String(x.name||'').indexOf('蔬菜水')>=0 && String(x.name||'').indexOf('大杯')>=0){ if(x.slot==='晚'){ st=x; break; } if(!st) st=x; } }
+    // 三樣都查全日所有時段：伺服器 job 可能已加蔬菜水入下午格、用戶可能已手動入蓮子水去其他格，
+    // 任何一格已有同名／同套餐記錄就唔好再加嗰項，避免重複計卡。
+    function dayHas(pred){ return state.meals.some(function(mm2){ return mm2.date===d && (mm2.items||[]).some(pred); }); }
+    var hasVeg=dayHas(function(it){ var n=String(it.name||''); return (st && (it.setId===st.id || it.foodId==='set:'+st.id)) || (n.indexOf('蔬菜水')>=0 && n.indexOf('大杯')>=0); });
+    var hasKiwi=dayHas(function(it){ return it.foodId==='auto:kiwi-half' || String(it.name||'').indexOf('奇異果')>=0; });
+    var hasDrink=dayHas(function(it){ var n=String(it.name||''); return it.foodId==='auto:lotus-chamomile-water' || (n.indexOf('蓮子')>=0 && n.indexOf('洋甘菊')>=0); });
     if(!hasVeg && !st) return; // 套餐未同步到，唔好寫旗，下次 render 再試
     state.settings.autoDinnerVegKiwi=d;
     var mm=getMeal(d,'晚',true);
