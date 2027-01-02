@@ -513,7 +513,7 @@
   var APP = 'meal';
   var SESSION_KEY = 'appSession.'+APP;
   var AUTH = SB+'/functions/v1/app-auth';
-  var APP_VER = '20270101-1855';
+  var APP_VER = '20270102-1335';
   var BUILTIN = JSON.parse(document.getElementById('builtinFoods').textContent);
   var SLOTS = ['早','午','下午','晚','宵'];
   var DEFAULT_TYPES = ['跑步機','負重','Sixpad 腹帶','伸展','其他'];
@@ -1287,6 +1287,25 @@
     var m={id:uid(), date:date, time:nowTime(), slot:slot, items:[], note:''};
     state.meals.push(m); return m;
   }
+  // 同日同格只應有一個餐記錄：伺服器 job／同步可能另建一個同格記錄，
+  // 總數 dayItems 會計晒全部，但畫面 getMeal 只顯示第一個，第二個變隱藏重複計卡。
+  // 合併入第一個並 tombstone 被合併嘅 id，令畫面逐項加總永遠等於頂部總數，唔刪任何食物項。
+  function normalizeDuplicateSlotMeals(){
+    if(!state || !Array.isArray(state.meals)) return;
+    var seen={}, changed=false, out=[];
+    state.meals.forEach(function(m){
+      if(!m || !m.date || !m.slot){ out.push(m); return; }
+      var key=m.date+'|'+m.slot;
+      if(!seen[key]){ seen[key]=m; out.push(m); return; }
+      var first=seen[key];
+      first.items=(first.items||[]).concat(m.items||[]);
+      if(!first.time && m.time) first.time=m.time;
+      if(m.note && first.note!==m.note) first.note=first.note?first.note+'；'+m.note:m.note;
+      tombstone(m.id);
+      changed=true;
+    });
+    if(changed){ state.meals=out; markDirty(); }
+  }
   function addItem(slot, f, grams, portionLabel){
     var m=getMeal(curDate, slot, true);
     m.items.push(makeItem(f, grams));
@@ -1499,6 +1518,7 @@
   // ---------- render ----------
   function render(){
     if(!state) return;
+    normalizeDuplicateSlotMeals();
     ensureDailyDinnerAuto();
     if(document.activeElement&&(document.activeElement.id==='stepsIn'||document.activeElement.id==='stepsYIn')){ var aid=document.activeElement.id, aval=document.activeElement.value; setTimeout(function(){ var el=$(aid); if(el){ el.value=aval; el.focus(); } },0); }
     var nav=$('datenav'); nav.style.display = (tab==='trend'||tab==='journey')?'none':'';
@@ -1614,7 +1634,7 @@
     h+='</div>';
     h+=assumptionCard(energy);
     h+=activityCard();
-    h+='<div class="sech"><h2>攝入</h2><span>'+r0(t.kcal).toLocaleString()+' kcal · '+SLOTS.reduce(function(a,sl){var m=getMeal(curDate,sl,false);return a+(m?m.items.length:0);},0)+' 項</span></div>';
+    h+='<div class="sech"><h2>攝入</h2><span>'+r0(t.kcal).toLocaleString()+' kcal · '+dayItems(curDate).length+' 項</span></div>';
     SLOTS.forEach(function(slot){
       var m=getMeal(curDate, slot, false), items=m?m.items:[], st=totals(items);
       h+='<div class="card meal"><div class="mh"><div class="mt"><div class="memo">'+SLOT_EMOJI[slot]+'</div><div><b>'+(slot==='下午'?'下午':slot+(slot==='宵'?'夜':'餐'))+'</b><span>'+(m&&m.time?esc(m.time):'')+(items.length?(m&&m.time?' · ':'')+r0(st.kcal)+' kcal · 蛋白 '+r0(st.protein)+'g':'未記')+'</span></div></div>';
@@ -1673,7 +1693,7 @@
     h+='<div class="r"><span class="op">＋</span><span class="lb">運動消耗<small>手錶／估算</small></span><span class="nm num">'+r0(wkB).toLocaleString()+'</span></div>';
     h+='<div class="r"><span class="op">＋</span><span class="lb">步行消耗<small>'+(steps?(tmSteps?steps.toLocaleString()+' − 跑步機 '+tmSteps.toLocaleString()+' ＝ '+wSteps.toLocaleString()+' 步':steps.toLocaleString()+' 步')+' × ACSM':'未填步數')+'</small></span><span class="nm num">'+r0(stepK).toLocaleString()+'</span></div>';
     }
-    h+='<div class="r"><span class="op">−</span><span class="lb">食物攝取<small>'+SLOTS.reduce(function(a,sl){var m=getMeal(curDate,sl,false);return a+(m?m.items.length:0);},0)+' 項</small></span><span class="nm num">'+r0(t.kcal).toLocaleString()+'</span></div>';
+    h+='<div class="r"><span class="op">−</span><span class="lb">食物攝取<small>'+dayItems(curDate).length+' 項</small></span><span class="nm num">'+r0(t.kcal).toLocaleString()+'</span></div>';
     {
       var deficit=energy.point||0;
       if(energy.incomplete) h+='<div class="r tot"><span class="op">＝</span><span class="lb">未記齊<small>差'+energy.missing.join('、')+'，記齊先計赤字，唔顯示假達標</small></span><span class="nm num">未記齊</span></div>';
