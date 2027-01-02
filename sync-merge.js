@@ -123,13 +123,56 @@
     });
     return out;
   }
-  function mergeEntry(base, local, server){
+
+  function itemKey(it){
+    if(isObj(it) && it.uid!=null && it.uid!=='') return 'uid:'+String(it.uid);
+    return 'c:'+stable(it);
+  }
+  function itemTombSet(local, server){
+    var out={};
+    [local, server].forEach(function(doc){
+      var list=doc && doc.meta && doc.meta.itemTombstones;
+      asList(list).forEach(function(id){ if(id!=null && id!=='') out[String(id)]=true; });
+    });
+    return out;
+  }
+  /* Three-way merge of a meal's items. The old mergePlainArray let the
+     superset win, so an item deleted on one side resurrected whenever the
+     other side had any other change. Count per item identity instead:
+     result = local + server - base (deletions on either side stick,
+     additions on either side are kept, manual duplicates with distinct
+     uids are preserved). Item tombstones always win. */
+  function mergeItems(base, local, server, itemTombs){
+    var B=asList(base), L=asList(local), S=asList(server);
+    function counts(list){ var m={}; list.forEach(function(it){ var k=itemKey(it); m[k]=(m[k]||0)+1; }); return m; }
+    var bc=counts(B), lc=counts(L), sc=counts(S);
+    var want={};
+    [bc,lc,sc].forEach(function(m){ Object.keys(m).forEach(function(k){ want[k]=true; }); });
+    Object.keys(want).forEach(function(k){
+      var b=bc[k]||0, l=lc[k]||0, sv=sc[k]||0;
+      want[k]=Math.max(0, l+sv-b);
+      if(k.indexOf('uid:')===0 && itemTombs && itemTombs[k.slice(4)]) want[k]=0;
+    });
+    var out=[], used={};
+    L.concat(S).forEach(function(it){
+      var k=itemKey(it);
+      if((used[k]||0) >= (want[k]||0)) return;
+      used[k]=(used[k]||0)+1;
+      out.push(clone(it));
+    });
+    return out;
+  }
+  function mergeEntry(base, local, server, itemTombs){
     if(!isObj(local)) return clone(isObj(server)?server:local);
     if(!isObj(server)) return clone(local);
     if(same(local, server)) return clone(local);
     if(isObj(base) && same(base, server)) return clone(local);
     if(isObj(base) && same(base, local)) return clone(server);
-    return mergeObj(isObj(base)?base:null, local, server);
+    var merged=mergeObj(isObj(base)?base:null, local, server);
+    if(Array.isArray(local.items) || Array.isArray(server.items)){
+      merged.items=mergeItems(isObj(base)?base.items:null, local.items, server.items, itemTombs);
+    }
+    return merged;
   }
   function tombSet(local, server){
     var out={};
@@ -139,7 +182,7 @@
     });
     return out;
   }
-  function mergeEntries(baseList, localList, serverList, tombs){
+  function mergeEntries(baseList, localList, serverList, tombs, itemTombs){
     var B=indexById(baseList), L=indexById(localList), S=indexById(serverList);
     var seen={}, out=[];
     function push(id, item){
@@ -150,7 +193,7 @@
       out.push(copy);
     }
     L.order.forEach(function(id){
-      if(S.map[id]) push(id, mergeEntry(B.map[id], L.map[id], S.map[id]));
+      if(S.map[id]) push(id, mergeEntry(B.map[id], L.map[id], S.map[id], itemTombs));
       else push(id, L.map[id]);
     });
     S.order.forEach(function(id){
@@ -231,12 +274,13 @@
     local=isObj(local)?local:{};
     server=isObj(server)?server:{};
     var tombs=tombSet(local, server);
+    var itemTombs=itemTombSet(local, server);
     var out={};
     var seen={};
     function takeKey(key){ seen[key]=true; }
     LISTS.forEach(function(key){
       takeKey(key);
-      out[key]=mergeEntries(base && base[key], local[key], server[key], tombs);
+      out[key]=mergeEntries(base && base[key], local[key], server[key], tombs, itemTombs);
     });
     takeKey('foods');
     var custom=mergeEntries(
@@ -266,6 +310,12 @@
     Object.keys(rest).forEach(function(key){
       out[key]=mergeValue(base && base[key], local[key], server[key]);
     });
+    // Item tombstones win over every copy, including early-return clones.
+    asList(out.meals).forEach(function(m){
+      if(isObj(m) && Array.isArray(m.items)){
+        m.items=m.items.filter(function(it){ return !(isObj(it) && it.uid!=null && itemTombs[String(it.uid)]); });
+      }
+    });
     var live={};
     LISTS.forEach(function(key){
       indexById(out[key]).order.forEach(function(id){ live[id]=true; });
@@ -276,6 +326,9 @@
     tombList.sort();
     if(tombList.length) meta.tombstones=tombList;
     else delete meta.tombstones;
+    var itemTombList=Object.keys(itemTombs).sort();
+    if(itemTombList.length) meta.itemTombstones=itemTombList;
+    else delete meta.itemTombstones;
     var syncStamp=laterStamp(local.meta && local.meta.lastSync, server.meta && server.meta.lastSync);
     if(syncStamp) meta.lastSync=syncStamp;
     out.meta=meta;
