@@ -513,7 +513,7 @@
   var APP = 'meal';
   var SESSION_KEY = 'appSession.'+APP;
   var AUTH = SB+'/functions/v1/app-auth';
-  var APP_VER = '20270102-1610';
+  var APP_VER = '20270102-1625';
   var BUILTIN = JSON.parse(document.getElementById('builtinFoods').textContent);
   var SLOTS = ['早','午','下午','晚','宵'];
   var DEFAULT_TYPES = ['跑步機','負重','Sixpad 腹帶','伸展','其他'];
@@ -1527,30 +1527,35 @@
     var parts=setItems(st), t=totals(parts), g=0; parts.forEach(function(x){ g+=x.grams; });
     return { uid:uid(), foodId:'set:'+st.id, setId:st.id, name:st.name, grams:r0(g), kcal:r0(t.kcal), protein:r1(t.protein), carb:r1(t.carb), fat:r1(t.fat), fiber:r1(t.fiber), parts:parts };
   }
-  // 每日自動加：蔬菜水（晚餐前·大杯）套餐＋半個奇異果＋蓮子陳皮百合洋甘菊杞子水入晚餐格。
-  // settings.autoDinnerVegKiwi 記低已處理日期：同一日只加一次，用戶刪咗嗰日唔會即刻加返。
+  // 每日自動加（唯一規則，2027-01-02 Ng 批准早餐加入）：
+  // 我的早餐 SOP 入早餐格；蔬菜水（晚餐前·大杯）套餐＋半個奇異果＋蓮子陳皮百合洋甘菊杞子水入晚餐格。
+  // 每樣同日只准一份：缺咗自動補、多咗清重複但唔刪保留份、用戶親手刪嗰日唔加返。
 
-  // 自我修復：自動項（蔬菜水大杯／半個奇異果／蓮子洋甘菊水）同日只准一份。
-  // 伺服器 job 或同步 merge 之後再帶入重複，render 前即刻清走，優先保留晚餐格嗰份；
+  // 自我修復：自動項（早餐 SOP／蔬菜水大杯／半個奇異果／蓮子洋甘菊水）同日只准一份。
+  // 伺服器 job 或同步 merge 之後再帶入重複，render 前即刻清走，
+  // 優先保留啱格嗰份（早餐 SOP 保留早餐格、晚餐三項保留晚餐格）；
   // 非自動項（牛肉套餐等手動食物）唔郁。
   function autoItemKey(it){
     if(!it) return null;
     var n=String(it.name||'');
+    if(it.foodId==='auto:breakfast-sop' || (n.indexOf('早餐')>=0 && n.indexOf('SOP')>=0)) return 'breakfast';
     if(n.indexOf('蔬菜水')>=0 && n.indexOf('大杯')>=0) return 'veg';
     if(it.foodId==='auto:kiwi-half' || n==='半個奇異果') return 'kiwi';
     if(it.foodId==='auto:lotus-chamomile-water' || (n.indexOf('蓮子')>=0 && n.indexOf('洋甘菊')>=0)) return 'drink';
     return null;
   }
+  var AUTO_SLOT={breakfast:'早', veg:'晚', kiwi:'晚', drink:'晚'};
   function dedupeAutoItems(){
     if(!state || !Array.isArray(state.meals)) return;
-    var keep={}, changed=false;
-    // 先掃晚餐格，確保保留晚餐嗰份
-    var ordered=state.meals.slice().sort(function(a,b){ return (a.slot==='晚'?0:1)-(b.slot==='晚'?0:1); });
-    ordered.forEach(function(m){
+    var keep={}, keepSlot={}, changed=false;
+    state.meals.forEach(function(m){
       (m.items||[]).forEach(function(it){
         var k=autoItemKey(it); if(!k) return;
         var key=m.date+'|'+k;
-        if(!keep[key]) keep[key]=it;
+        // 保留啱格嗰份；未有保留、或者現有保留唔啱格而呢份啱格，就換呢份
+        if(!keep[key] || (keepSlot[key]!==AUTO_SLOT[k] && m.slot===AUTO_SLOT[k])){
+          keep[key]=it; keepSlot[key]=m.slot;
+        }
       });
     });
     Object.keys(keep).forEach(function(key){ removeItemTombstone(keep[key].uid); });
@@ -1576,26 +1581,38 @@
     // 唔再用日期旗擋住：自動項俾同步 bug 刪走要自我修復加返；
     // 只有用戶親手刪嗰項（settings.autoDeleted[d]）先唔加返。
     var userDeleted=(state.settings.autoDeleted && state.settings.autoDeleted[d])||[];
-    var st=null;
-    for(var i=0;i<state.sets.length;i++){ var x=state.sets[i]; if(String(x.name||'').indexOf('蔬菜水')>=0 && String(x.name||'').indexOf('大杯')>=0){ if(x.slot==='晚'){ st=x; break; } if(!st) st=x; } }
-    // 三樣都查全日所有時段：伺服器 job 可能已加蔬菜水入下午格、用戶可能已手動入蓮子水去其他格，
+    var st=null, bst=null;
+    for(var i=0;i<state.sets.length;i++){ var x=state.sets[i], xn=String(x.name||'');
+      if(xn.indexOf('蔬菜水')>=0 && xn.indexOf('大杯')>=0){ if(x.slot==='晚'){ st=x; } else if(!st) st=x; }
+      if(xn.indexOf('早餐')>=0 && xn.indexOf('SOP')>=0){ if(x.slot==='早'){ bst=x; } else if(!bst) bst=x; }
+    }
+    // 四樣都查全日所有時段：伺服器 job 可能已加早餐／蔬菜水入其他格、用戶可能已手動入，
     // 任何一格已有同名／同套餐記錄就唔好再加嗰項，避免重複計卡。
     function dayHas(pred){ return state.meals.some(function(mm2){ return mm2.date===d && (mm2.items||[]).some(pred); }); }
+    var hasBreakfast=dayHas(function(it){ return autoItemKey(it)==='breakfast' || (bst && (it.setId===bst.id || it.foodId==='set:'+bst.id)); });
     var hasVeg=dayHas(function(it){ var n=String(it.name||''); return (st && (it.setId===st.id || it.foodId==='set:'+st.id)) || (n.indexOf('蔬菜水')>=0 && n.indexOf('大杯')>=0); });
     var hasKiwi=dayHas(function(it){ return it.foodId==='auto:kiwi-half' || String(it.name||'').indexOf('奇異果')>=0; });
     var hasDrink=dayHas(function(it){ var n=String(it.name||''); return it.foodId==='auto:lotus-chamomile-water' || (n.indexOf('蓮子')>=0 && n.indexOf('洋甘菊')>=0); });
-    if(!hasVeg && !st) return; // 套餐未同步到，唔好寫旗，下次 render 再試
     state.settings.autoDinnerVegKiwi=d;
-    var needVeg=!hasVeg && userDeleted.indexOf('veg')<0;
+    // 套餐未同步到就唔加嗰項（唔寫死數），下次 render 再試；唔好擋住其他項
+    var needBreakfast=!hasBreakfast && !!bst && userDeleted.indexOf('breakfast')<0;
+    var needVeg=!hasVeg && !!st && userDeleted.indexOf('veg')<0;
     var needKiwi=!hasKiwi && userDeleted.indexOf('kiwi')<0;
     var needDrink=!hasDrink && userDeleted.indexOf('drink')<0;
-    if(!needVeg && !needKiwi && !needDrink) return;
-    var mm=getMeal(d,'晚',true);
+    if(!needBreakfast && !needVeg && !needKiwi && !needDrink) return;
     var added=false;
-    if(needVeg){ mm.items.push(bundleFromSet(st)); added=true; }
-    if(needKiwi){ mm.items.push({uid:uid(), foodId:'auto:kiwi-half', name:'半個奇異果', grams:38, kcal:23, protein:0.5, carb:5.7, fat:0.2, fiber:1.5}); added=true; }
-    if(needDrink){ mm.items.push({uid:uid(), foodId:'auto:lotus-chamomile-water', name:'蓮子陳皮百合洋甘菊杞子水', grams:350, kcal:15, protein:0.5, carb:3, fat:0.1, fiber:0.5}); added=true; }
-    if(!mm.time && added) mm.time=nowTime();
+    if(needBreakfast){
+      var bm=getMeal(d,'早',true);
+      bm.items.push(bundleFromSet(bst)); added=true;
+      if(!bm.time) bm.time=nowTime();
+    }
+    if(needVeg || needKiwi || needDrink){
+      var mm=getMeal(d,'晚',true);
+      if(needVeg){ mm.items.push(bundleFromSet(st)); added=true; }
+      if(needKiwi){ mm.items.push({uid:uid(), foodId:'auto:kiwi-half', name:'半個奇異果', grams:38, kcal:23, protein:0.5, carb:5.7, fat:0.2, fiber:1.5}); added=true; }
+      if(needDrink){ mm.items.push({uid:uid(), foodId:'auto:lotus-chamomile-water', name:'蓮子陳皮百合洋甘菊杞子水', grams:350, kcal:15, protein:0.5, carb:3, fat:0.1, fiber:0.5}); added=true; }
+      if(!mm.time && added) mm.time=nowTime();
+    }
     if(added) markDirty();
   }
   function quickFoods(){
