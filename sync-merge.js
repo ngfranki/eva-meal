@@ -151,6 +151,10 @@
     Object.keys(want).forEach(function(k){
       var b=bc[k]||0, l=lc[k]||0, sv=sc[k]||0;
       want[k]=Math.max(0, l+sv-b);
+      // Same uid = same item: a second copy is a sync/server clone, never a
+      // second portion (manual portions carry distinct uids). Cap at one so
+      // merge cannot resurrect a duplicate copy.
+      if(k.indexOf('uid:')===0 && want[k]>1) want[k]=1;
       if(k.indexOf('uid:')===0 && itemTombs && itemTombs[k.slice(4)]) want[k]=0;
     });
     var out=[], used={};
@@ -311,9 +315,18 @@
       out[key]=mergeValue(base && base[key], local[key], server[key]);
     });
     // Item tombstones win over every copy, including early-return clones.
+    // Same uid twice in one meal is a clone, not a second portion: keep one.
     asList(out.meals).forEach(function(m){
       if(isObj(m) && Array.isArray(m.items)){
-        m.items=m.items.filter(function(it){ return !(isObj(it) && it.uid!=null && itemTombs[String(it.uid)]); });
+        var seenUid={};
+        m.items=m.items.filter(function(it){
+          if(isObj(it) && it.uid!=null && itemTombs[String(it.uid)]) return false;
+          if(isObj(it) && it.uid!=null && it.uid!==''){
+            if(seenUid[String(it.uid)]) return false;
+            seenUid[String(it.uid)]=true;
+          }
+          return true;
+        });
       }
     });
     var live={};
